@@ -1,10 +1,33 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestSwitchPeriodJSON(t *testing.T) {
+	for _, tc := range []struct{ input, stored string }{
+		{"30", "30"}, {`"30"`, "30"}, {`"20-30"`, `"20-30"`}, {`"20-30秒"`, `"20-30"`},
+		{`"20-20"`, "20"}, {`"1-86400"`, `"1-86400"`},
+	} {
+		var period switchPeriod
+		if err := json.Unmarshal([]byte(tc.input), &period); err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(period)
+		if err != nil || string(data) != tc.stored {
+			t.Errorf("%s stored as %s, err %v", tc.input, data, err)
+		}
+	}
+	for _, input := range []string{"-1", "0", "86401", "null", "true", "3.5", `"20-"`, `"0-30"`, `"30-20"`, `"1-86401"`, `"1-2-3"`, `"二十"`, `""`} {
+		var period switchPeriod
+		if json.Unmarshal([]byte(input), &period) == nil {
+			t.Errorf("unexpectedly accepted %s", input)
+		}
+	}
+}
 
 func TestConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")

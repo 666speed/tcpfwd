@@ -41,7 +41,7 @@ type policy struct {
 func newPolicy(c config) *policy {
 	p := &policy{allow: c.allow, chunk: bufferSize}
 	if c.low > 0 {
-		p.limit = newShaper(c.low, c.high, time.Duration(c.Period)*time.Second)
+		p.limit = newShaper(c.low, c.high, time.Duration(c.Period.min)*time.Second, time.Duration(c.Period.max)*time.Second)
 		p.chunk = min(bufferSize, max(1024, c.low*1000))
 	}
 	return p

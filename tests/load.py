@@ -56,7 +56,7 @@ def run(binary, work):
         if min(delta) <= 0 or not 72 <= up + down <= 104:
             raise AssertionError("stalled stream or unexpected aggregate rate")
 
-    proxy = forwarder(binary, work, rate="80-100", period=PERIOD, listeners=LISTENERS)
+    proxy = forwarder(binary, work, rate="80-100", period="1-3", listeners=LISTENERS)
     with proxy as (dial, target), ExitStack() as stack:
         pairs = []
         for i in range(CONNECTIONS):

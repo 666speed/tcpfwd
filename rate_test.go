@@ -7,7 +7,7 @@ import (
 )
 
 func TestPendingWriteAccounting(t *testing.T) {
-	s := newShaper(8, 9, 100*time.Millisecond)
+	s := newShaper(8, 9, 100*time.Millisecond, 100*time.Millisecond)
 	s.rate = 8
 	s.queue.PushBack(&request{bytes: 1_000_000})
 	start := s.last
@@ -20,7 +20,7 @@ func TestPendingWriteAccounting(t *testing.T) {
 
 func TestRateSchedule(t *testing.T) {
 	for _, hi := range []int{80, 81, 100} {
-		s := newShaper(80, hi, time.Second)
+		s := newShaper(80, hi, time.Second, time.Second)
 		prev := s.currentMbps()
 		start := s.last
 		for tick := range 1000 {
@@ -35,12 +35,12 @@ func TestRateSchedule(t *testing.T) {
 }
 
 func TestIdleCreditIsBounded(t *testing.T) {
-	s := newShaper(80, 100, 15*time.Second)
+	s := newShaper(80, 100, 15*time.Second, 15*time.Second)
 	now := s.last
 	for range 100 {
 		now = now.Add(time.Hour)
 		s.advance(now)
-		if !s.next.Equal(now.Add(s.period)) {
+		if !s.next.Equal(now.Add(s.minPeriod)) {
 			t.Fatalf("unexpected change time after idle")
 		}
 		if s.credit > float64(s.rate)*250 {
@@ -53,7 +53,7 @@ func TestLargeWriteSpansRateChanges(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	start := time.Now()
-	s := newShaper(1, 2, 30*time.Millisecond)
+	s := newShaper(1, 2, 30*time.Millisecond, 30*time.Millisecond)
 	// Six complete cycles at 1 and 2 Mbps transfer 67,500 bytes in 360 ms.
 	if err := s.wait(ctx, 67_500); err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestConcurrentThroughput(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	start := time.Now()
-	s := newShaper(8, 8, time.Second)
+	s := newShaper(8, 8, time.Second, time.Second)
 	done := make(chan error, 4)
 	for range 4 {
 		go func() {
@@ -94,7 +94,7 @@ func TestConcurrentThroughput(t *testing.T) {
 }
 
 func TestQueueCancellation(t *testing.T) {
-	s := newShaper(1, 1, time.Second)
+	s := newShaper(1, 1, time.Second, time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	enqueue := func(size, position int) (context.CancelFunc, <-chan error) {
@@ -128,5 +128,52 @@ func TestQueueCancellation(t *testing.T) {
 	}
 	if err := <-tail; err != nil {
 		t.Fatalf("tail blocked by canceled requests: %v", err)
+	}
+}
+
+func TestVariablePeriod(t *testing.T) {
+	s := newShaper(80, 100, 20*time.Second, 30*time.Second)
+	for i := range 11 {
+		got := s.interval(func(n int) int {
+			if n != 11 {
+				t.Fatalf("expected 11 choices, got %d", n)
+			}
+			return i
+		})
+		if got != time.Duration(20+i)*time.Second {
+			t.Fatalf("interval %v", got)
+		}
+	}
+	for range 1000 {
+		delay := s.next.Sub(s.last)
+		if delay < 20*time.Second || delay > 30*time.Second || delay%time.Second != 0 {
+			t.Fatalf("invalid delay %v", delay)
+		}
+		boundary, rate := s.next, s.rate
+		s.advance(boundary.Add(-time.Nanosecond))
+		if s.rate != rate || !s.next.Equal(boundary) {
+			t.Fatal("early change")
+		}
+		s.advance(boundary)
+		if s.rate == rate || s.rate < 80 || s.rate > 100 {
+			t.Fatal("expected a new rate at the boundary")
+		}
+	}
+	now := s.last.Add(10 * 365 * 24 * time.Hour)
+	s.advance(now)
+	if delay := s.next.Sub(now); delay < s.minPeriod || delay > s.maxPeriod || s.credit > float64(s.rate)*250 {
+		t.Fatalf("idle restart delay %v, credit %g", delay, s.credit)
+	}
+}
+
+func TestVariablePeriodCredit(t *testing.T) {
+	s := newShaper(8, 9, 20*time.Second, 30*time.Second)
+	s.rate = 8
+	s.queue.PushBack(&request{bytes: 100_000_000})
+	first := s.next.Sub(s.last)
+	s.advance(s.next.Add(time.Second))
+	want := float64(first/time.Second)*1_000_000 + 1_125_000
+	if s.credit != want {
+		t.Fatalf("expected credit %g, got %g", want, s.credit)
 	}
 }

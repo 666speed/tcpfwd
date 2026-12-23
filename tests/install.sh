@@ -78,6 +78,22 @@ cfg = json.loads(Path('/etc/tcpfwd/config.json').read_text())
 assert cfg['rate'] == '160-190' and cfg['period'] == 15 and 'mode' not in cfg
 PY
 check_stopped_config 127.0.0.1:38443 127.0.0.1:38444
+printf '\n20-30\n' | zf rate
+python3 - <<'PY'
+import json
+from pathlib import Path
+cfg = json.loads(Path('/etc/tcpfwd/config.json').read_text())
+assert cfg['rate'] == '160-190' and cfg['period'] == '20-30', cfg
+PY
+cp /etc/tcpfwd/config.json "$tmp/ranged"
+printf '\n\n' | zf rate
+cmp /etc/tcpfwd/config.json "$tmp/ranged"
+if printf '80-100\n30-20\n' | zf rate; then
+    echo "Unexpected success for a reversed interval"
+    exit 1
+fi
+cmp /etc/tcpfwd/config.json "$tmp/ranged"
+check_stopped_config 127.0.0.1:38443 127.0.0.1:38444
 printf '38445\n127.0.0.1\n39445\n' | zf add
 check_stopped_config 127.0.0.1:38443 127.0.0.1:38444 0.0.0.0:38445
 printf '3\n38446\n\n\n' | zf edit
@@ -88,6 +104,8 @@ printf '1\n38447\n\n\n' | zf edit
 check_stopped_config 127.0.0.1:38447 127.0.0.1:38444
 printf '1\n38443\n\n\n' | zf edit
 check_stopped_config 127.0.0.1:38443 127.0.0.1:38444
+# All unrelated wizard operations must preserve the interval range.
+cmp /etc/tcpfwd/config.json "$tmp/ranged"
 zf start
 printf '%s\n' - | zf sni
 printf '0\n' | zf rate

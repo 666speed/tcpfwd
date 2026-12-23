@@ -17,6 +17,9 @@ func TestMenu(t *testing.T) {
 	var b bytes.Buffer
 	ui := terminal{out: &b, width: 64}
 	ui.menu(cfg)
+	if !strings.Contains(b.String(), "20-30 秒随机切换") {
+		t.Fatal("missing interval range")
+	}
 	for _, part := range []string{"运行中", "开机自启", "上传 + 下载", "94 Mbps", "所有端口共享", "含各级子域名", "8443", "192.0.2.10:443", "全局限速", "SNI 白名单", "退出菜单"} {
 		if !strings.Contains(b.String(), part) {
 			t.Errorf("missing %q", part)
@@ -36,7 +39,11 @@ func TestMenu(t *testing.T) {
 
 	b.Reset()
 	ui.color = true
+	cfg.Period = switchPeriod{30, 30}
 	ui.menu(cfg)
+	if !strings.Contains(b.String(), "每 30 秒更新") {
+		t.Fatal("missing fixed interval")
+	}
 	if !strings.Contains(b.String(), "\033[") {
 		t.Fatal("missing terminal styles")
 	}

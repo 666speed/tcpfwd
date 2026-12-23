@@ -9,16 +9,11 @@ main() {
     # shellcheck source=/dev/null
     . /etc/os-release
     [[ ${ID:-} == ubuntu && ${VERSION_ID:-} == 24.04 ]] || die "此脚本适用于 Ubuntu 24.04"
-    local version=@VERSION@ arch checksum base file previous installed="" managed=0
+    local version=@VERSION@ arch checksum base file installed="" managed=0 menu_compatible=0
     arch=$(dpkg --print-architecture)
-    # The v1.2.0 binaries run the same forwarding code as v1.2.1.
     case "$arch" in
-        amd64)
-            checksum=@AMD64@
-            previous=8d73959f1f20ffb5c053d6ea40de0a145b235c29fa6e0972daa0c3a98a33678c ;;
-        arm64)
-            checksum=@ARM64@
-            previous=e986e2171c6c11618afaa7ea43dc2030b6f1fddfd266921dba582832a8a5c723 ;;
+        amd64) checksum=@AMD64@ ;;
+        arm64) checksum=@ARM64@ ;;
         *) die "当前版本支持 amd64 / arm64" ;;
     esac
     begin
@@ -33,16 +28,25 @@ TCPFWD_SERVICE
         installed=$(sha256sum "$binary")
         installed=${installed%% *}
     fi
+    # Older v1.2.x programs support this menu but require a full upgrade
+    # for the new interval scheduler.
+    case "$installed" in
+        "$checksum"|\
+        8d73959f1f20ffb5c053d6ea40de0a145b235c29fa6e0972daa0c3a98a33678c|\
+        e986e2171c6c11618afaa7ea43dc2030b6f1fddfd266921dba582832a8a5c723|\
+        0c34b9180b60f8c0446a421ed5367db38b1b8d6354942d5d1f6eece9ce4f6eaf|\
+        6389e2118de9321b9aa9da6c23f5db42e1c451f9f39e4960a22b664ca35794dd) menu_compatible=1 ;;
+    esac
     if [[ -e $manager || -L $manager ]]; then
         grep -Fqx '# github.com/666speed/tcpfwd manager' "$manager" || die "$manager 已被其他程序占用"
         managed=1
-    elif [[ $installed == "$checksum" || $installed == "$previous" ]] && cmp -s "$tmp/service" "$service_file"; then
+    elif (( menu_compatible )) && cmp -s "$tmp/service" "$service_file"; then
         managed=1
     elif [[ -e $binary || -e $service_file ]] || systemctl cat "$unit" &>/dev/null; then
         die "检测到同名程序或服务，请先检查 $unit"
     fi
     if [[ ${1:-} == --menu-only ]]; then
-        [[ $managed == 1 && ( $installed == "$checksum" || $installed == "$previous" ) ]] ||
+        (( managed && menu_compatible )) ||
             die "此选项需要已安装的兼容版本，请重新执行标准安装命令"
         if [[ -x $manager ]] && cmp -s "$tmp/manager" "$manager"; then
             echo "zf 菜单已是最新版。"
@@ -79,18 +83,14 @@ TCPFWD_SERVICE
         "$tmp/$file" -wizard init </dev/tty >"$tmp/new.json"
     fi
     "$tmp/$file" -config "$tmp/new.json" -check
-    # Identical installs and compatible UI upgrades must not drop live TCP sessions.
-    if (( managed )) && cmp -s "$tmp/service" "$service_file" && cmp -s "$tmp/new.json" "$config" &&
-        [[ $installed == "$checksum" || ( $version == v1.2.1 && $installed == "$previous" ) ]]; then
-        if [[ $installed == "$checksum" && -x $manager ]] && cmp -s "$tmp/manager" "$manager"; then
+    # A running pre-1.3 daemon cannot apply variable intervals. Only skip
+    # restarting when the executable, service and configuration already match.
+    if (( managed )) && [[ $installed == "$checksum" ]] && cmp -s "$tmp/service" "$service_file" && cmp -s "$tmp/new.json" "$config"; then
+        if [[ -x $manager ]] && cmp -s "$tmp/manager" "$manager"; then
             echo "tcpfwd $version 已是最新版，配置及服务状态保持不变。输入 zf 打开菜单。"
             return
         fi
-        touch_service=0
-        snapshot "$binary" "$manager"
-        if [[ $installed != "$checksum" ]]; then put "$tmp/$file" "$binary" 0755; fi
         put "$tmp/manager" "$manager" 0755
-        pending=0
         echo "已更新至 tcpfwd $version，配置保持不变，服务未重启。输入 zf 打开菜单。"
         return
     fi

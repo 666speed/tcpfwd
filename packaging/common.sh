@@ -23,7 +23,6 @@ pending=0
 active=0
 enabled=0
 staged_file=
-touch_service=1
 files=()
 cleanup() {
     local rc=$? file
@@ -32,10 +31,8 @@ cleanup() {
     if [[ -n $staged_file ]]; then rm -f -- "$staged_file"; fi
     if (( pending )); then
         echo "应用失败，正在恢复原有文件与服务状态。" >&2
-        if (( touch_service )); then
-            systemctl stop "$unit" 2>/dev/null
-            if (( ! enabled )); then systemctl disable "$unit" 2>/dev/null; fi
-        fi
+        systemctl stop "$unit" 2>/dev/null
+        if (( ! enabled )); then systemctl disable "$unit" 2>/dev/null; fi
         for file in "${files[@]}"; do
             if [[ -e "$tmp/backup$file" ]]; then
                 cp -a --remove-destination "$tmp/backup$file" "$file" || echo "恢复 $file 失败" >&2
@@ -43,12 +40,10 @@ cleanup() {
                 rm -f -- "$file"
             fi
         done
-        if (( touch_service )); then
-            systemctl daemon-reload
-            systemctl reset-failed "$unit" 2>/dev/null
-            if (( enabled )); then systemctl enable "$unit"; fi
-            if (( active )); then systemctl start "$unit" || echo "请检查 journalctl -u $unit" >&2; fi
-        fi
+        systemctl daemon-reload
+        systemctl reset-failed "$unit" 2>/dev/null
+        if (( enabled )); then systemctl enable "$unit"; fi
+        if (( active )); then systemctl start "$unit" || echo "请检查 journalctl -u $unit" >&2; fi
     fi
     rm -rf -- "$tmp"
     exit "$rc"

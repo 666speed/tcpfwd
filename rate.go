@@ -18,12 +18,12 @@ const (
 
 // All connections, in both directions, use one FIFO queue and one budget.
 type shaper struct {
-	mu             sync.Mutex
-	min, max, rate int
-	period         time.Duration
-	last, next     time.Time
-	credit         float64 // bytes
-	queue          list.List
+	mu                   sync.Mutex
+	min, max, rate       int
+	minPeriod, maxPeriod time.Duration
+	last, next           time.Time
+	credit               float64 // bytes
+	queue                list.List
 }
 
 type request struct {
@@ -31,12 +31,23 @@ type request struct {
 	ready chan struct{}
 }
 
-func newShaper(minMbps, maxMbps int, period time.Duration) *shaper {
+func newShaper(minMbps, maxMbps int, minPeriod, maxPeriod time.Duration) *shaper {
 	now := time.Now()
-	return &shaper{
+	s := &shaper{
 		min: minMbps, max: maxMbps, rate: minMbps + rand.IntN(maxMbps-minMbps+1),
-		period: period, last: now, next: now.Add(period),
+		minPeriod: minPeriod, maxPeriod: maxPeriod, last: now,
 	}
+	s.next = now.Add(s.interval(rand.IntN))
+	return s
+}
+
+// A variable period is sampled in whole seconds, including both endpoints.
+func (s *shaper) interval(draw func(int) int) time.Duration {
+	if s.minPeriod == s.maxPeriod {
+		return s.minPeriod
+	}
+	choices := int((s.maxPeriod-s.minPeriod)/time.Second) + 1
+	return s.minPeriod + time.Duration(draw(choices))*time.Second
 }
 
 func (s *shaper) currentMbps() int {
@@ -46,13 +57,17 @@ func (s *shaper) currentMbps() int {
 	return s.rate
 }
 
-// Account for each rate change during a pending write. When idle skip
-// pairs of periods, preserving the phase even for two alternating values.
+// Account for each rate change during a pending write. After long idle
+// gaps preserve a fixed schedule's phase or restart a variable schedule.
 func (s *shaper) advance(now time.Time) {
 	if s.min != s.max && !now.Before(s.next) {
 		if s.queue.Len() == 0 {
-			pairs := now.Sub(s.next) / s.period / 2
-			s.next = s.next.Add(pairs * 2 * s.period)
+			if s.minPeriod == s.maxPeriod {
+				pairs := now.Sub(s.next) / s.minPeriod / 2
+				s.next = s.next.Add(pairs * 2 * s.minPeriod)
+			} else if now.Sub(s.next) >= s.maxPeriod {
+				s.next = now
+			}
 		}
 		for !now.Before(s.next) {
 			s.accrue(s.next)
@@ -62,7 +77,7 @@ func (s *shaper) advance(now time.Time) {
 				r++
 			}
 			s.rate = r
-			s.next = s.next.Add(s.period)
+			s.next = s.next.Add(s.interval(rand.IntN))
 		}
 	}
 	s.accrue(now)

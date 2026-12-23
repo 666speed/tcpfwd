@@ -90,15 +90,20 @@ func (t terminal) header(state, enabled string) {
 
 func (t terminal) summary(c config, compact bool) {
 	speed := "不限速"
+	interval := "每 " + c.Period.String() + " 秒更新"
+	if c.Period.min != c.Period.max {
+		interval = c.Period.String() + " 秒随机切换"
+	}
+	inline := t.width >= 36+len(c.Rate)+len(c.Period.String())
 	if c.low > 0 {
 		speed = t.paint(bold, c.Rate+" Mbps") + "  上传 + 下载"
-		if c.low != c.high && t.width >= 46 {
-			speed += "  " + t.paint(muted, fmt.Sprintf("每 %d 秒更新", c.Period))
+		if c.low != c.high && inline {
+			speed += "  " + t.paint(muted, interval)
 		}
 	}
 	t.line("%s  %s", t.paint(muted, "全局限速"), speed)
-	if c.low != c.high && t.width < 46 {
-		t.line("%s  每 %d 秒更新", t.paint(muted, "切换间隔"), c.Period)
+	if c.low != c.high && !inline {
+		t.line("%s  %s", t.paint(muted, "切换间隔"), interval)
 	}
 	if compact && os.Getenv("ZF_STATE") == "active" && c.low > 0 {
 		first, _, _ := strings.Cut(os.Getenv("ZF_STATUS"), " / ")

@@ -30,7 +30,7 @@ func wizard(c config, action string) error {
 		return writeConfig(c)
 	}
 	if action == "init" {
-		c = config{Rate: "80-100", Period: 30}
+		c = config{Rate: "80-100", Period: switchPeriod{30, 30}}
 		ui.header("", "")
 		ui.divider()
 		ui.line("%s", ui.paint(muted, "回车使用默认值，多个端口用逗号分隔"))
@@ -130,8 +130,23 @@ func wizard(c config, action string) error {
 		ui.line("%s", ui.paint(muted, "同一份数据只计一次，单网卡带宽无需翻倍"))
 		ui.line("%s", ui.paint(muted, "区间填 80-100，固定填 90，输入 0 不限速"))
 		c.Rate = ask("速率 Mbps", c.Rate)
-		if strings.Contains(c.Rate, "-") {
-			c.Period, _ = strconv.Atoi(ask("切换间隔（秒）", strconv.Itoa(c.Period)))
+		if inputErr != nil {
+			return inputErr
+		}
+		low, high, err := parseRate(c.Rate)
+		if err != nil {
+			return err
+		}
+		if low != high {
+			ui.line("%s", ui.paint(muted, "填 20-30 每次随机等待 20 至 30 秒，填 30 固定间隔"))
+			answer := ask("切换间隔（秒）", c.Period.String())
+			if inputErr != nil {
+				return inputErr
+			}
+			c.Period, err = parsePeriod(answer)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if inputErr != nil {

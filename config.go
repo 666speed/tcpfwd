@@ -14,11 +14,11 @@ import (
 )
 
 type config struct {
-	SNI        []string `json:"sni"`
-	Rate       string   `json:"rate"`
-	Period     int      `json:"period"`
-	LegacyMode string   `json:"mode,omitempty"`
-	Rules      []rule   `json:"rules"`
+	SNI        []string     `json:"sni"`
+	Rate       string       `json:"rate"`
+	Period     switchPeriod `json:"period"`
+	LegacyMode string       `json:"mode,omitempty"`
+	Rules      []rule       `json:"rules"`
 
 	allow     allowlist
 	low, high int
@@ -27,6 +27,51 @@ type config struct {
 type rule struct {
 	Listen string `json:"listen"`
 	Target string `json:"target"`
+}
+
+// Times are whole seconds. Fixed values keep the numeric JSON format used by v1.2.
+type switchPeriod struct{ min, max int }
+
+func parsePeriod(s string) (switchPeriod, error) {
+	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "秒"))
+	left, right, ranged := strings.Cut(s, "-")
+	if !ranged {
+		right = left
+	}
+	lo, err1 := strconv.ParseUint(strings.TrimSpace(left), 10, 32)
+	hi, err2 := strconv.ParseUint(strings.TrimSpace(right), 10, 32)
+	if err1 != nil || err2 != nil || lo < 1 || hi < lo || hi > 86400 {
+		return switchPeriod{}, fmt.Errorf("切换间隔 %q 无效，请填 1–86400 秒内的整数或区间，如 30 或 20-30", s)
+	}
+	return switchPeriod{int(lo), int(hi)}, nil
+}
+
+func (p switchPeriod) String() string {
+	if p.min == p.max {
+		return strconv.Itoa(p.min)
+	}
+	return fmt.Sprintf("%d-%d", p.min, p.max)
+}
+
+func (p switchPeriod) MarshalJSON() ([]byte, error) {
+	if p.min == p.max {
+		return json.Marshal(p.min)
+	}
+	return json.Marshal(p.String())
+}
+
+func (p *switchPeriod) UnmarshalJSON(data []byte) error {
+	s := string(data)
+	if len(data) > 0 && data[0] == '"' {
+		if err := json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+	}
+	value, err := parsePeriod(s)
+	if err == nil {
+		*p = value
+	}
+	return err
 }
 
 func parseRate(s string) (int, int, error) {
@@ -79,8 +124,8 @@ func (c *config) validate() error {
 	if c.low, c.high, err = parseRate(c.Rate); err != nil {
 		return err
 	}
-	if c.Period < 1 || c.Period > 86400 {
-		return errors.New("限速切换间隔必须在 1–86400 秒之间")
+	if c.Period.min == 0 {
+		return errors.New("请设置切换间隔 period，例如 30 或 \"20-30\"")
 	}
 	// Read both v1.0/v1.1 variants. All traffic now shares a single budget.
 	if c.LegacyMode != "" && c.LegacyMode != "each" && c.LegacyMode != "total" {
