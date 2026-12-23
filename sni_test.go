@@ -38,6 +38,42 @@ func TestAllowlist(t *testing.T) {
 	}
 }
 
+func TestDomainBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		rule string
+		yes  []string
+		no   []string
+	}{
+		{"EXAMPLE.org",
+			[]string{"example.org", "WWW.example.ORG", "a.b.c.example.org"},
+			[]string{"org", "other.org", "notexample.org", "api.notexample.org", "example.org.evil", "a..example.org"}},
+		{"api.example.org",
+			[]string{"api.example.org", "a.b.API.example.org"},
+			[]string{"example.org", "cdn.example.org", "testapi.example.org"}},
+		{"*.Example.org",
+			[]string{"WWW.example.org"},
+			[]string{"example.org", "two.nodes.example.org", "x.example.org.evil"}},
+		{"com",
+			[]string{"COM"},
+			[]string{"example.com", "sub.example.com", "net"}},
+	} {
+		a, err := parseAllowlist([]string{tc.rule})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range tc.yes {
+			if !a.matches(name) {
+				t.Errorf("rule %q denied %q", tc.rule, name)
+			}
+		}
+		for _, name := range tc.no {
+			if a.matches(name) {
+				t.Errorf("rule %q allowed %q", tc.rule, name)
+			}
+		}
+	}
+}
+
 // Keep track of writes and deadlines without waiting for real network timeouts.
 type helloTestConn struct {
 	net.Conn
@@ -80,7 +116,7 @@ func splitHello(record []byte, size int) []byte {
 }
 
 func TestInspect(t *testing.T) {
-	a, err := parseAllowlist([]string{"*.example.org"})
+	a, err := parseAllowlist([]string{"*.example.org", "example.net"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +129,8 @@ func TestInspect(t *testing.T) {
 		{"exact wire", hello, true},
 		{"read ahead", append(bytes.Clone(hello), []byte("more bytes")...), true},
 		{"fragmented", splitHello(hello, 7), true},
+		{"deep subdomain", splitHello(sampleHello(t, "One.Two.EXAMPLE.net"), 11), true},
+		{"impostor", sampleHello(t, "one.notexample.net"), false},
 		{"no SNI", sampleHello(t, "127.0.0.1"), false},
 		{"wrong name", sampleHello(t, "other.org"), false},
 		{"wrong depth", sampleHello(t, "a.b.example.org"), false},

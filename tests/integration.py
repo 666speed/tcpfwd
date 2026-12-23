@@ -69,9 +69,11 @@ def receive(sock, expected):
 
 def test_tls(exe, work):
     cert, key = work / "cert.pem", work / "key.pem"
+    allowed = [DOMAIN, "www." + DOMAIN, "one.two.three." + DOMAIN]
+    sans = ",".join("DNS:" + name for name in allowed)
     subprocess.run([
         "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-        "-nodes", "-days", "1", "-subj", f"/CN={DOMAIN}", "-addext", f"subjectAltName=DNS:{DOMAIN}",
+        "-nodes", "-days", "1", "-subj", f"/CN={DOMAIN}", "-addext", f"subjectAltName={sans}",
         "-keyout", key, "-out", cert,
     ], check=True, timeout=TIMEOUT)
     server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -81,18 +83,19 @@ def test_tls(exe, work):
     client = ssl.create_default_context(cafile=str(cert))
     with forwarder(exe, work, sni=[DOMAIN], listeners=2) as (dial, target):
         client.check_hostname = False  # Let the proxy decide, even for missing SNI.
-        for i, name in enumerate(("evil." + DOMAIN, DOMAIN + ".invalid", None)):
-            try:
-                with dial(i % 2) as conn, client.wrap_socket(conn, server_hostname=name):
-                    raise AssertionError(f"unexpected TLS success for {name!r}")
-            except (ConnectionResetError, BrokenPipeError, ssl.SSLError):
-                pass
-        with dial(1) as conn:
-            try:
-                conn.sendall(b"GET / HTTP/1.1\r\nHost: test.example.com\r\n\r\n")
-                assert conn.recv(1) == b"", "plaintext was accepted"
-            except ConnectionResetError:
-                pass
+        for i in range(2):
+            for name in ("evil" + DOMAIN, "foo.not-" + DOMAIN, DOMAIN + ".invalid", "example.com", None):
+                try:
+                    with dial(i) as conn, client.wrap_socket(conn, server_hostname=name):
+                        raise AssertionError(f"unexpected TLS success for {name!r}")
+                except (ConnectionResetError, BrokenPipeError, ssl.SSLError):
+                    pass
+            with dial(i) as conn:
+                try:
+                    conn.sendall(b"GET / HTTP/1.1\r\nHost: test.example.com\r\n\r\n")
+                    assert conn.recv(1) == b"", "plaintext was accepted"
+                except ConnectionResetError:
+                    pass
         assert not select.select([target], [], [], 0.1)[0], "rejected traffic reached the target"
 
         def respond():
@@ -105,13 +108,14 @@ def test_tls(exe, work):
         client.check_hostname = True
         with ThreadPoolExecutor(1) as pool:
             for i in range(2):
-                response = pool.submit(respond)
-                with dial(i) as conn, client.wrap_socket(conn, server_hostname=DOMAIN) as tls:
-                    tls.sendall(b"request")
-                    receive(tls, b"response")
-                response.result()
-        assert seen == [DOMAIN, DOMAIN], f"upstream saw SNI {seen}"
-    print("PASS global TLS allowlist on 2 ports, rejected SNI / missing SNI / plaintext blocked")
+                for name in allowed:
+                    response = pool.submit(respond)
+                    with dial(i) as conn, client.wrap_socket(conn, server_hostname=name) as tls:
+                        tls.sendall(b"request")
+                        receive(tls, b"response")
+                    response.result()
+        assert seen == allowed * 2, f"upstream saw SNI {seen}"
+    print("PASS 2 ports, bare and nested SNI accepted, near matches / missing SNI / plaintext blocked")
 
 
 def test_half_close(exe, work):

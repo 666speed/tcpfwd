@@ -53,9 +53,20 @@ func (a allowlist) matches(name string) bool {
 	if _, ok := a[name]; ok {
 		return true
 	}
+	// Only explicit wildcards are restricted to exactly one extra label.
 	_, suffix, _ := strings.Cut(name, ".")
-	_, ok := a["*."+suffix]
-	return ok
+	if _, ok := a["*."+suffix]; ok {
+		return true
+	}
+	// Check complete parent domains, stopping before a single label so a
+	// rule such as "com" never grants access to every name under .com.
+	for strings.Contains(suffix, ".") {
+		if _, ok := a[suffix]; ok {
+			return true
+		}
+		_, suffix, _ = strings.Cut(suffix, ".")
+	}
+	return false
 }
 
 // crypto/tls may write alerts when inspection stops. Never send them to the

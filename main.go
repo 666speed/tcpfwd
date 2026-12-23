@@ -77,7 +77,7 @@ func main() {
 	log.SetFlags(0)
 	path := flag.String("config", "/etc/tcpfwd/config.json", "配置路径")
 	check := flag.Bool("check", false, "仅检查配置")
-	action := flag.String("wizard", "", "菜单操作 init/add/edit/delete/list/sni/rate")
+	action := flag.String("wizard", "", "菜单操作 menu/init/add/edit/delete/list/sni/rate")
 	showVersion := flag.Bool("version", false, "显示版本")
 	flag.Parse()
 	if *showVersion {

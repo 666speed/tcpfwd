@@ -19,8 +19,20 @@ trap cleanup EXIT
 export PATH=/usr/local/bin:$PATH
 bin=dist/tcpfwd-linux-amd64
 if [[ $(dpkg --print-architecture) == arm64 ]]; then bin=dist/tcpfwd-linux-arm64; fi
-printf '127.0.0.1\n38443,38444\n127.0.0.1\n39443,39444\ntest.example.com,*.example.org\n80-100\n2\neach\n' |
+printf '38443,38444\n127.0.0.1\n39443,39444\ntest.example.com,*.example.org\n80-100\n2\neach\n' |
     "$bin" -wizard init > "$tmp/test.json"
+# Check the wizard defaults, then restrict all live tests to loopback.
+python3 - "$tmp/test.json" <<'PY'
+import json, sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+cfg = json.loads(path.read_text())
+assert [r['listen'] for r in cfg['rules']] == ['0.0.0.0:38443', '0.0.0.0:38444']
+for rule in cfg['rules']:
+    rule['listen'] = rule['listen'].replace('0.0.0.0:', '127.0.0.1:')
+path.write_text(json.dumps(cfg))
+PY
 bash install.sh dist "$tmp/test.json"
 systemd-analyze verify tcpfwd.service
 systemctl is-enabled tcpfwd
@@ -31,9 +43,30 @@ zf version
 zf status
 sleep 2.2
 systemctl show -p StatusText tcpfwd
-printf '127.0.0.1\n38445\n127.0.0.1\n39445\n' | zf add
-printf '3\n\n38446\n\n\n' | zf edit
+check_stopped_config() {
+    [[ $(systemctl show -p ActiveState --value tcpfwd) == inactive ]]
+    python3 - "$@" <<'PY'
+import json, sys
+from pathlib import Path
+
+rules = json.loads(Path('/etc/tcpfwd/config.json').read_text())['rules']
+assert [r['listen'] for r in rules] == sys.argv[1:], rules
+assert [r['target'] for r in rules] == [f'127.0.0.1:{39443+i}' for i in range(len(rules))], rules
+PY
+}
+zf stop
+check_stopped_config 127.0.0.1:38443 127.0.0.1:38444
+printf '38445\n127.0.0.1\n39445\n' | zf add
+check_stopped_config 127.0.0.1:38443 127.0.0.1:38444 0.0.0.0:38445
+printf '3\n38446\n\n\n' | zf edit
+check_stopped_config 127.0.0.1:38443 127.0.0.1:38444 0.0.0.0:38446
 printf '3\nyes\n' | zf delete
+check_stopped_config 127.0.0.1:38443 127.0.0.1:38444
+printf '1\n38447\n\n\n' | zf edit
+check_stopped_config 127.0.0.1:38447 127.0.0.1:38444
+printf '1\n38443\n\n\n' | zf edit
+check_stopped_config 127.0.0.1:38443 127.0.0.1:38444
+zf start
 printf '%s\n' - | zf sni
 printf '0\n' | zf rate
 zf list

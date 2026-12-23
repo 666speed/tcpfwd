@@ -16,27 +16,44 @@ case "$cmd" in
 esac
 if (( EUID != 0 )); then exec /usr/bin/sudo -- "$manager" "$@"; fi
 require_root
+update_width() {
+    if [[ -t 0 ]]; then
+        read -r _ ZF_COLUMNS < <(stty size 2>/dev/null) || ZF_COLUMNS=68
+        export ZF_COLUMNS
+    fi
+}
 if [[ $cmd == menu ]]; then
-    echo "TCP 转发管理  $("$binary" -version)"
-    "$binary" -wizard list || true
-    systemctl show "$unit" -p ActiveState -p StatusText --value || true
-    cat <<'MENU'
-
-  1  查看状态和当前限速       2  新增规则
-  3  修改规则                 4  删除规则
-  5  全局 SNI 白名单          6  全局限速
-  7  最近日志                 8  重启服务
-  9  启动服务并开机自启      10  停止服务并取消自启
- 11  卸载并保留配置           0  退出
-修改规则会重启服务，已有连接需要重连。
-MENU
-    read -rp "请选择 > " choice
-    case "$choice" in
-        1) cmd=status ;; 2) cmd=add ;; 3) cmd=edit ;; 4) cmd=delete ;;
-        5) cmd=sni ;; 6) cmd=rate ;; 7) cmd=logs ;; 8) cmd=restart ;;
-        9) cmd=start ;; 10) cmd=stop ;; 11) cmd=uninstall ;; 0) exit 0 ;; *) die "选项无效" ;;
-    esac
+    actions=(exit status add edit delete sni rate logs restart start stop uninstall)
+    while true; do
+        update_width
+        if [[ -t 0 && -t 2 && ${TERM:-dumb} != dumb && ! -v NO_COLOR ]]; then
+            printf '\033[H\033[2J' >&2
+        fi
+        ZF_STATE=$(systemctl show "$unit" -p ActiveState --value)
+        ZF_STATUS=$(systemctl show "$unit" -p StatusText --value)
+        ZF_ENABLED=$(systemctl show "$unit" -p UnitFileState --value)
+        export ZF_STATE ZF_STATUS ZF_ENABLED
+        "$binary" -wizard menu
+        read -r choice || exit 0
+        case "$choice" in
+            0|q|Q) exit 0 ;;
+            "") continue ;;
+            [1-9]|10|11)
+                # A separate process owns each change's lock and rollback trap.
+                if "$manager" "${actions[choice]}"; then
+                    [[ $choice == 11 ]] && exit 0
+                elif [[ ! -t 0 ]]; then
+                    exit 1
+                fi
+                ;;
+            *) echo "  请输入 0 到 11 之间的编号" >&2 ;;
+        esac
+        [[ -t 0 ]] || exit 0
+        read -rp "  回车返回菜单，输入 0 退出 › " again || exit 0
+        [[ $again != 0 ]] || exit 0
+    done
 fi
+update_width
 case "$cmd" in
     list) "$binary" -wizard list ;;
     check) "$binary" -check -config "${2:-$config}" ;;

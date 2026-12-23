@@ -1,5 +1,5 @@
 {
-  "sni": ["example.org", "*.example.org"],
+  "sni": ["example.org"],
   "rate": "80-100",
   "period": 30,
   "mode": "each",
