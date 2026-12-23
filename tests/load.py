@@ -21,7 +21,7 @@ PERIOD = 3
 WINDOWS = 5
 
 
-def run(binary, work, mode):
+def run(binary, work):
     # Even streams are uploads, odd streams downloads. Each counter has one writer.
     counts = [0] * (2 * CONNECTIONS)
     stop = threading.Event()
@@ -53,11 +53,10 @@ def run(binary, work, mode):
         up, down = (sum(delta[k::2]) * 8e-6 / elapsed for k in (0, 1))
         print(f"{label:>7}   up {up:6.2f}   down {down:6.2f}   total {up+down:6.2f} Mbps",
               flush=True)
-        rates = (up, down) if mode == "each" else (up + down,)
-        if min(delta) <= 0 or not all(72 <= rate <= 104 for rate in rates):
-            raise AssertionError(f"stalled stream or unexpected aggregate rate in {mode} mode")
+        if min(delta) <= 0 or not 72 <= up + down <= 104:
+            raise AssertionError("stalled stream or unexpected aggregate rate")
 
-    proxy = forwarder(binary, work, rate="80-100", mode=mode, period=PERIOD, listeners=LISTENERS)
+    proxy = forwarder(binary, work, rate="80-100", period=PERIOD, listeners=LISTENERS)
     with proxy as (dial, target), ExitStack() as stack:
         pairs = []
         for i in range(CONNECTIONS):
@@ -88,14 +87,13 @@ def run(binary, work, mode):
             for i, (writer, reader) in enumerate(zip(writers, readers)):
                 if writer.result(TIMEOUT) != reader.result(TIMEOUT):
                     raise AssertionError(f"length or hash mismatch on stream {i}")
-    print(f"PASS {mode}, {CONNECTIONS} connections across {LISTENERS} listeners, "
+    print(f"PASS global 80-100 Mbps, {CONNECTIONS} connections across {LISTENERS} listeners, "
           f"all {len(pairs)} streams verified through EOF")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
-    parser.add_argument("--mode", choices=("each", "total"), default="each")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        run(args.executable.resolve(strict=True), Path(tmp), args.mode)
+        run(args.executable.resolve(strict=True), Path(tmp))

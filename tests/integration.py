@@ -20,7 +20,7 @@ DOMAIN = "test.example.com"
 
 
 @contextmanager
-def forwarder(exe, work, *, rate="80-100", mode="each", sni=(), period=1, listeners=1):
+def forwarder(exe, work, *, rate="80-100", sni=(), period=1, listeners=1, legacy=False):
     """Start a real proxy. The first test connection doubles as a readiness check."""
     with socket.create_server((HOST, 0)) as target:
         target.settimeout(TIMEOUT)
@@ -31,7 +31,10 @@ def forwarder(exe, work, *, rate="80-100", mode="each", sni=(), period=1, listen
             dest = f"{HOST}:{target.getsockname()[1]}"
             rules = [dict(listen=f"{host}:{port}", target=dest) for host, port in addresses]
             config = work / "config.json"
-            config.write_text(json.dumps(dict(sni=sni, rate=rate, period=period, mode=mode, rules=rules)))
+            settings = dict(sni=sni, rate=rate, period=period, rules=rules)
+            if legacy:
+                settings["mode"] = "each"
+            config.write_text(json.dumps(settings))
         command = [exe, "-config", config]
         subprocess.run([*command, "-check"], check=True, timeout=TIMEOUT)
         with subprocess.Popen(command) as process:
@@ -155,9 +158,10 @@ def test_unlimited(exe, work):
     print("PASS unlimited mode, 1 MiB verified in each direction")
 
 
-def test_duplex(exe, work, mode):
-    # Two simultaneous 4 Mbit streams in each direction. Time delivery, not send().
-    proxy = forwarder(exe, work, rate="8", mode=mode, listeners=2)
+def test_duplex(exe, work, *, legacy=False):
+    # Four simultaneous 4 Mbit streams share one 8 Mbps budget, including on upgrades.
+    label = "legacy each config" if legacy else "current config"
+    proxy = forwarder(exe, work, rate="8", listeners=2, legacy=legacy)
     with proxy as (dial, target), ExitStack() as stack:
         streams = []
         for i in range(2):
@@ -173,12 +177,10 @@ def test_duplex(exe, work, mode):
             for write in writes:
                 write.result()
             up, down = [max(r.result() for r in reads[k::2]) - start for k in (0, 1)]
-        if mode == "each":
-            assert 0.8 <= min(up, down) and max(up, down) <= 1.55, (mode, up, down)
-        else:
-            assert 1.65 <= max(up, down) <= 2.9, (mode, up, down)
-    print(f"PASS {mode}, 2 listeners sharing 8 Mbps, up {8/up:.2f}, down {8/down:.2f}, "
-          f"combined {16/max(up, down):.2f} Mbps")
+        elapsed = max(up, down)
+        assert 1.85 <= elapsed <= 2.9, (label, up, down)
+    print(f"PASS {label}, 2 listeners sharing 8 Mbps, up {8/elapsed:.2f}, down {8/elapsed:.2f}, "
+          f"combined {16/elapsed:.2f} Mbps")
 
 
 if __name__ == "__main__":
@@ -190,5 +192,5 @@ if __name__ == "__main__":
         test_tls(binary, directory)
         test_unlimited(binary, directory)
         test_half_close(binary, directory)
-        test_duplex(binary, directory, "each")
-        test_duplex(binary, directory, "total")
+        test_duplex(binary, directory)
+        test_duplex(binary, directory, legacy=True)

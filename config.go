@@ -14,11 +14,11 @@ import (
 )
 
 type config struct {
-	SNI    []string `json:"sni"`
-	Rate   string   `json:"rate"`
-	Period int      `json:"period"`
-	Mode   string   `json:"mode"`
-	Rules  []rule   `json:"rules"`
+	SNI        []string `json:"sni"`
+	Rate       string   `json:"rate"`
+	Period     int      `json:"period"`
+	LegacyMode string   `json:"mode,omitempty"`
+	Rules      []rule   `json:"rules"`
 
 	allow     allowlist
 	low, high int
@@ -82,9 +82,11 @@ func (c *config) validate() error {
 	if c.Period < 1 || c.Period > 86400 {
 		return errors.New("限速切换间隔必须在 1–86400 秒之间")
 	}
-	if c.Mode != "each" && c.Mode != "total" {
-		return errors.New("限速模式必须为 each 或 total")
+	// Read both v1.0/v1.1 variants. All traffic now shares a single budget.
+	if c.LegacyMode != "" && c.LegacyMode != "each" && c.LegacyMode != "total" {
+		return errors.New("旧版限速模式无效，请删除 mode 字段")
 	}
+	c.LegacyMode = ""
 	if len(c.Rules) == 0 {
 		return errors.New("至少需要一条转发规则")
 	}

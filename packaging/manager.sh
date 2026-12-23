@@ -63,7 +63,7 @@ case "$cmd" in
         begin
         if [[ $cmd == apply ]]; then
             [[ -f ${2:-} ]] || die "用法  zf apply 新配置.json"
-            cp -- "$2" "$tmp/new.json"
+            "$binary" -config "$2" -wizard normalize >"$tmp/new.json"
         else
             "$binary" -wizard "$cmd" > "$tmp/new.json"
         fi

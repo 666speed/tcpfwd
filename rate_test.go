@@ -6,92 +6,45 @@ import (
 	"time"
 )
 
-func TestStaggeredRateChange(t *testing.T) {
-	s := newShaper(8, 10, 100*time.Millisecond, false)
-	s.up.rate, s.down.rate = 8, 9
-	s.up.queue.PushBack(&request{bytes: 1_000_000})
-	s.down.queue.PushBack(&request{bytes: 1_000_000})
-	// Simulate a blocked write in both directions across a rate change.
+func TestPendingWriteAccounting(t *testing.T) {
+	s := newShaper(8, 9, 100*time.Millisecond)
+	s.rate = 8
+	s.queue.PushBack(&request{bytes: 1_000_000})
 	start := s.last
-	s.advance(start.Add(140 * time.Millisecond))
-	// Upload 100 ms at 8 then 40 ms at 9. Download 50 ms at 9 then 90 ms at 10.
-	if s.up.rate != 9 || s.down.rate != 10 || s.up.credit != 145_000 || s.down.credit != 168_750 {
-		t.Fatalf("rate=%d/%d, upload=%g download=%g", s.up.rate, s.down.rate, s.up.credit, s.down.credit)
-	}
-	s.advance(start.Add(200 * time.Millisecond))
-	if s.up.rate != 10 || s.down.rate != 8 || s.up.credit != 212_500 || s.down.credit != 231_250 {
-		t.Fatalf("rate=%d/%d, upload=%g download=%g", s.up.rate, s.down.rate, s.up.credit, s.down.credit)
+	s.advance(start.Add(340 * time.Millisecond))
+	// 200 ms at 8 Mbps and 140 ms at 9 Mbps.
+	if s.rate != 9 || s.credit != 357_500 {
+		t.Fatalf("rate=%d, credit=%g", s.rate, s.credit)
 	}
 }
 
 func TestRateSchedule(t *testing.T) {
-	for _, hi := range []int{80, 81, 82, 100} {
-		for _, combined := range []bool{false, true} {
-			s := newShaper(80, hi, time.Second, combined)
-			up, down := s.currentRates()
-			start := s.last
-			for tick := range 1000 {
-				fixed := hi == 80
-				if up < 80 || up > hi || down < 80 || down > hi || (up == down) != (fixed || combined) {
-					t.Fatalf("80-%d, combined=%v, tick %d: invalid limits %d/%d", hi, combined, tick, up, down)
-				}
-				s.advance(start.Add(time.Duration(tick+1) * time.Second / 2))
-				wantUp := !fixed && tick%2 == 1
-				wantDown := wantUp
-				if !combined && hi >= 82 {
-					wantDown = !wantUp
-				}
-				if (s.up.rate != up) != wantUp || (s.down.rate != down) != wantDown {
-					t.Fatalf("80-%d, combined=%v, tick %d: unexpected change %d/%d -> %d/%d", hi, combined, tick, up, down, s.up.rate, s.down.rate)
-				}
-				up, down = s.up.rate, s.down.rate
+	for _, hi := range []int{80, 81, 100} {
+		s := newShaper(80, hi, time.Second)
+		prev := s.currentMbps()
+		start := s.last
+		for tick := range 1000 {
+			s.advance(start.Add(time.Duration(tick+1) * time.Second / 2))
+			changed := hi > 80 && tick%2 == 1
+			if s.rate < 80 || s.rate > hi || (s.rate != prev) != changed {
+				t.Fatalf("80-%d, tick %d: unexpected change %d -> %d", hi, tick, prev, s.rate)
 			}
+			prev = s.rate
 		}
 	}
 }
 
 func TestIdleCreditIsBounded(t *testing.T) {
-	s := newShaper(80, 100, 15*time.Second, false)
+	s := newShaper(80, 100, 15*time.Second)
 	now := s.last
 	for range 100 {
 		now = now.Add(time.Hour)
 		s.advance(now)
-		if s.up.rate == s.down.rate || !s.next.Equal(now.Add(s.period/2)) {
-			t.Fatalf("unexpected rate or change time after idle")
+		if !s.next.Equal(now.Add(s.period)) {
+			t.Fatalf("unexpected change time after idle")
 		}
-		if s.up.credit > 25_000 || s.down.credit > 25_000 {
+		if s.credit > float64(s.rate)*250 {
 			t.Fatalf("idle credit grew beyond 2 ms")
-		}
-	}
-}
-
-func TestDifferentDirectionalThroughput(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	s := newShaper(4, 16, 10*time.Second, false)
-	s.up.rate, s.down.rate = 4, 16
-	start := time.Now()
-	type result struct {
-		upload  bool
-		elapsed time.Duration
-		err     error
-	}
-	results := make(chan result, 2)
-	for _, upload := range []bool{false, true} {
-		go func(upload bool) {
-			err := s.wait(ctx, upload, 200_000)
-			results <- result{upload, time.Since(start), err}
-		}(upload)
-	}
-	for range 2 {
-		got := <-results
-		want := 100 * time.Millisecond
-		if got.upload {
-			want = 400 * time.Millisecond
-		}
-		t.Logf("upload=%v, 200 kB in %s", got.upload, got.elapsed)
-		if got.err != nil || got.elapsed < want-5*time.Millisecond || got.elapsed > want+150*time.Millisecond {
-			t.Fatalf("upload=%v, expected about %s, got %s (%v)", got.upload, want, got.elapsed, got.err)
 		}
 	}
 }
@@ -100,9 +53,9 @@ func TestLargeWriteSpansRateChanges(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	start := time.Now()
-	s := newShaper(1, 2, 30*time.Millisecond, false)
+	s := newShaper(1, 2, 30*time.Millisecond)
 	// Six complete cycles at 1 and 2 Mbps transfer 67,500 bytes in 360 ms.
-	if err := s.wait(ctx, true, 67_500); err != nil {
+	if err := s.wait(ctx, 67_500); err != nil {
 		t.Fatal(err)
 	}
 	elapsed := time.Since(start)
@@ -112,56 +65,45 @@ func TestLargeWriteSpansRateChanges(t *testing.T) {
 }
 
 func TestConcurrentThroughput(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		combined bool
-		elapsed  time.Duration
-	}{
-		{"each-direction", false, 200 * time.Millisecond},
-		{"combined", true, 400 * time.Millisecond},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			start := time.Now()
-			s := newShaper(8, 8, time.Second, tc.combined)
-			done := make(chan error, 4)
-			for i := range 4 {
-				go func(upload bool) {
-					for range 10 {
-						if err := s.wait(ctx, upload, 10_000); err != nil {
-							done <- err
-							return
-						}
-					}
-					done <- nil
-				}(i%2 == 0)
-			}
-			for range 4 {
-				if err := <-done; err != nil {
-					t.Fatal(err)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	s := newShaper(8, 8, time.Second)
+	done := make(chan error, 4)
+	for range 4 {
+		go func() {
+			for range 10 {
+				if err := s.wait(ctx, 10_000); err != nil {
+					done <- err
+					return
 				}
 			}
-			elapsed := time.Since(start)
-			t.Logf("two writers each direction, 200 kB up and 200 kB down in %s", elapsed)
-			if elapsed < tc.elapsed-5*time.Millisecond || elapsed > tc.elapsed+150*time.Millisecond {
-				t.Fatalf("expected about %s, got %s", tc.elapsed, elapsed)
-			}
-		})
+			done <- nil
+		}()
+	}
+	for range 4 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	elapsed := time.Since(start)
+	t.Logf("four writers, 400 kB total in %s", elapsed)
+	if elapsed < 395*time.Millisecond || elapsed > 550*time.Millisecond {
+		t.Fatalf("expected about 400 ms, got %s", elapsed)
 	}
 }
 
 func TestQueueCancellation(t *testing.T) {
-	s := newShaper(1, 1, time.Second, true)
+	s := newShaper(1, 1, time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	enqueue := func(size, position int) (context.CancelFunc, <-chan error) {
 		c, stop := context.WithCancel(ctx)
 		done := make(chan error, 1)
-		go func() { done <- s.wait(c, true, size) }()
+		go func() { done <- s.wait(c, size) }()
 		for {
 			s.mu.Lock()
-			length := s.up.queue.Len()
+			length := s.queue.Len()
 			s.mu.Unlock()
 			if length == position {
 				return stop, done

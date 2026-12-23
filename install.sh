@@ -81,11 +81,11 @@ main() {
     # shellcheck source=/dev/null
     . /etc/os-release
     [[ ${ID:-} == ubuntu && ${VERSION_ID:-} == 24.04 ]] || die "此脚本适用于 Ubuntu 24.04"
-    local version=v1.1.0 arch checksum base file
+    local version=v1.2.0 arch checksum base file
     arch=$(dpkg --print-architecture)
     case "$arch" in
-        amd64) checksum=b329bf4851f550055ed49ba049050d586395783775099ae6f744143be423c031 ;;
-        arm64) checksum=e6814e50e72226cc38c315c7b6da2d028bcce1103ea594b5bf0cae22579b6cb5 ;;
+        amd64) checksum=8d73959f1f20ffb5c053d6ea40de0a145b235c29fa6e0972daa0c3a98a33678c ;;
+        arm64) checksum=e986e2171c6c11618afaa7ea43dc2030b6f1fddfd266921dba582832a8a5c723 ;;
         *) die "当前版本支持 amd64 / arm64" ;;
     esac
     begin
@@ -107,9 +107,9 @@ main() {
     chmod 0700 "$tmp/$file"
     if [[ -f $config ]]; then
         echo "沿用已有配置 $config"
-        cp -- "$config" "$tmp/new.json"
+        "$tmp/$file" -config "$config" -wizard normalize >"$tmp/new.json"
     elif [[ -n ${2:-} ]]; then
-        cp -- "$2" "$tmp/new.json"
+        "$tmp/$file" -config "$2" -wizard normalize >"$tmp/new.json"
     else
         "$tmp/$file" -wizard init </dev/tty >"$tmp/new.json"
     fi
@@ -252,7 +252,7 @@ case "$cmd" in
         begin
         if [[ $cmd == apply ]]; then
             [[ -f ${2:-} ]] || die "用法  zf apply 新配置.json"
-            cp -- "$2" "$tmp/new.json"
+            "$binary" -config "$2" -wizard normalize >"$tmp/new.json"
         else
             "$binary" -wizard "$cmd" > "$tmp/new.json"
         fi

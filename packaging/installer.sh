@@ -35,9 +35,9 @@ main() {
     chmod 0700 "$tmp/$file"
     if [[ -f $config ]]; then
         echo "沿用已有配置 $config"
-        cp -- "$config" "$tmp/new.json"
+        "$tmp/$file" -config "$config" -wizard normalize >"$tmp/new.json"
     elif [[ -n ${2:-} ]]; then
-        cp -- "$2" "$tmp/new.json"
+        "$tmp/$file" -config "$2" -wizard normalize >"$tmp/new.json"
     else
         "$tmp/$file" -wizard init </dev/tty >"$tmp/new.json"
     fi

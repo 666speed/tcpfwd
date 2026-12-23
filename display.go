@@ -91,11 +91,7 @@ func (t terminal) header(state, enabled string) {
 func (t terminal) summary(c config, compact bool) {
 	speed := "不限速"
 	if c.low > 0 {
-		mode := "双向独立"
-		if c.Mode == "total" {
-			mode = "上下行合计"
-		}
-		speed = t.paint(bold, c.Rate+" Mbps") + "  " + mode
+		speed = t.paint(bold, c.Rate+" Mbps") + "  上传 + 下载"
 		if c.low != c.high && t.width >= 46 {
 			speed += "  " + t.paint(muted, fmt.Sprintf("每 %d 秒更新", c.Period))
 		}
@@ -106,11 +102,8 @@ func (t terminal) summary(c config, compact bool) {
 	}
 	if compact && os.Getenv("ZF_STATE") == "active" && c.low > 0 {
 		first, _, _ := strings.Cut(os.Getenv("ZF_STATUS"), " / ")
-		if rates, ok := strings.CutPrefix(first, "全局 上限 "); ok {
-			up, down, _ := strings.Cut(rates, " ")
-			t.line("%s  %s   %s", t.paint(muted, "当前上限"), t.paint(accent, up+" Mbps"), t.paint(good, down))
-		} else if total, ok := strings.CutPrefix(first, "全局 合计上限 "); ok {
-			t.line("%s  %s", t.paint(muted, "当前上限"), t.paint(accent, total))
+		if total, ok := strings.CutPrefix(first, "全局 合计上限 "); ok {
+			t.line("%s  %s  %s", t.paint(muted, "当前上限"), t.paint(accent, total), t.paint(muted, "所有端口共享"))
 		}
 	}
 	names := strings.Join(c.SNI, ", ")

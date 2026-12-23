@@ -41,7 +41,7 @@ type policy struct {
 func newPolicy(c config) *policy {
 	p := &policy{allow: c.allow, chunk: bufferSize}
 	if c.low > 0 {
-		p.limit = newShaper(c.low, c.high, time.Duration(c.Period)*time.Second, c.Mode == "total")
+		p.limit = newShaper(c.low, c.high, time.Duration(c.Period)*time.Second)
 		p.chunk = min(bufferSize, max(1024, c.low*1000))
 	}
 	return p
@@ -150,7 +150,7 @@ func (p *proxy) copyStream(ctx context.Context, dst, src *net.TCPConn, upload bo
 		n, readErr := in.Read(buf[:p.chunk])
 		if n > 0 {
 			if p.limit != nil {
-				if err := p.limit.wait(ctx, upload, n); err != nil {
+				if err := p.limit.wait(ctx, n); err != nil {
 					return err
 				}
 			}
@@ -170,15 +170,10 @@ func (p *proxy) copyStream(ctx context.Context, dst, src *net.TCPConn, upload bo
 }
 
 func (p *policy) status() string {
-	speed := "不限速"
-	if p.limit != nil {
-		up, down := p.limit.currentRates()
-		speed = fmt.Sprintf("上限 ↑%d ↓%d Mbps", up, down)
-		if p.limit.combined {
-			speed = fmt.Sprintf("合计上限 %d Mbps", up)
-		}
+	if p.limit == nil {
+		return "不限速"
 	}
-	return speed
+	return fmt.Sprintf("合计上限 %d Mbps", p.limit.currentMbps())
 }
 
 func (p *proxy) status() string {

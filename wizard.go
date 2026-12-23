@@ -26,8 +26,11 @@ func wizard(c config, action string) error {
 		ui.menu(c)
 		return nil
 	}
+	if action == "normalize" {
+		return writeConfig(c)
+	}
 	if action == "init" {
-		c = config{Rate: "80-100", Period: 30, Mode: "each"}
+		c = config{Rate: "80-100", Period: 30}
 		ui.header("", "")
 		ui.divider()
 		ui.line("%s", ui.paint(muted, "回车使用默认值，多个端口用逗号分隔"))
@@ -123,14 +126,12 @@ func wizard(c config, action string) error {
 	}
 	if action == "init" || action == "rate" {
 		ui.section("全局限速")
+		ui.line("%s", ui.paint(muted, "所有端口共享，按客户端上传和下载合计"))
+		ui.line("%s", ui.paint(muted, "同一份数据只计一次，单网卡带宽无需翻倍"))
 		ui.line("%s", ui.paint(muted, "区间填 80-100，固定填 90，输入 0 不限速"))
 		c.Rate = ask("速率 Mbps", c.Rate)
 		if strings.Contains(c.Rate, "-") {
 			c.Period, _ = strconv.Atoi(ask("切换间隔（秒）", strconv.Itoa(c.Period)))
-		}
-		if c.Rate != "0" {
-			ui.line("%s", ui.paint(muted, "each 上下行独立限速  ·  total 共用总上限"))
-			c.Mode = ask("限速模式", c.Mode)
 		}
 	}
 	if inputErr != nil {
@@ -139,6 +140,10 @@ func wizard(c config, action string) error {
 	if err := c.validate(); err != nil {
 		return err
 	}
+	return writeConfig(c)
+}
+
+func writeConfig(c config) error {
 	out := json.NewEncoder(os.Stdout)
 	out.SetIndent("", "  ")
 	return out.Encode(c)

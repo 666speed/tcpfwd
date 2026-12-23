@@ -19,7 +19,7 @@ trap cleanup EXIT
 export PATH=/usr/local/bin:$PATH
 bin=dist/tcpfwd-linux-amd64
 if [[ $(dpkg --print-architecture) == arm64 ]]; then bin=dist/tcpfwd-linux-arm64; fi
-printf '38443,38444\n127.0.0.1\n39443,39444\ntest.example.com,*.example.org\n80-100\n2\neach\n' |
+printf '38443,38444\n127.0.0.1\n39443,39444\ntest.example.com,*.example.org\n80-100\n2\n' |
     "$bin" -wizard init > "$tmp/test.json"
 # Check the wizard defaults, then restrict all live tests to loopback.
 python3 - "$tmp/test.json" <<'PY'
@@ -28,12 +28,21 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 cfg = json.loads(path.read_text())
+assert 'mode' not in cfg and cfg['rate'] == '80-100' and cfg['period'] == 2
 assert [r['listen'] for r in cfg['rules']] == ['0.0.0.0:38443', '0.0.0.0:38444']
 for rule in cfg['rules']:
     rule['listen'] = rule['listen'].replace('0.0.0.0:', '127.0.0.1:')
+cfg['mode'] = 'each'  # Simulate a pre-1.2 config at installation time.
 path.write_text(json.dumps(cfg))
 PY
 bash install.sh dist "$tmp/test.json"
+python3 - "$tmp/test.json" <<'PY'
+import json, sys
+from pathlib import Path
+expected = json.loads(Path(sys.argv[1]).read_text())
+del expected['mode']
+assert json.loads(Path('/etc/tcpfwd/config.json').read_text()) == expected
+PY
 systemd-analyze verify tcpfwd.service
 systemctl is-enabled tcpfwd
 systemctl is-active tcpfwd
@@ -55,6 +64,13 @@ assert [r['target'] for r in rules] == [f'127.0.0.1:{39443+i}' for i in range(le
 PY
 }
 zf stop
+printf '160-190\n15\n' | zf rate
+python3 - <<'PY'
+import json
+from pathlib import Path
+cfg = json.loads(Path('/etc/tcpfwd/config.json').read_text())
+assert cfg['rate'] == '160-190' and cfg['period'] == 15 and 'mode' not in cfg
+PY
 check_stopped_config 127.0.0.1:38443 127.0.0.1:38444
 printf '38445\n127.0.0.1\n39445\n' | zf add
 check_stopped_config 127.0.0.1:38443 127.0.0.1:38444 0.0.0.0:38445

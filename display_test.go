@@ -9,7 +9,7 @@ import (
 func TestMenu(t *testing.T) {
 	t.Setenv("ZF_STATE", "active")
 	t.Setenv("ZF_ENABLED", "enabled")
-	t.Setenv("ZF_STATUS", "全局 上限 ↑81 ↓94 Mbps / 0.0.0.0:8443 连接 2")
+	t.Setenv("ZF_STATUS", "全局 合计上限 94 Mbps / 0.0.0.0:8443 连接 2")
 	cfg, err := readConfig("config.example.json")
 	if err != nil {
 		t.Fatal(err)
@@ -17,7 +17,7 @@ func TestMenu(t *testing.T) {
 	var b bytes.Buffer
 	ui := terminal{out: &b, width: 64}
 	ui.menu(cfg)
-	for _, part := range []string{"运行中", "开机自启", "↑81 Mbps", "↓94 Mbps", "含各级子域名", "8443", "192.0.2.10:443", "全局限速", "SNI 白名单", "退出菜单"} {
+	for _, part := range []string{"运行中", "开机自启", "上传 + 下载", "94 Mbps", "所有端口共享", "含各级子域名", "8443", "192.0.2.10:443", "全局限速", "SNI 白名单", "退出菜单"} {
 		if !strings.Contains(b.String(), part) {
 			t.Errorf("missing %q", part)
 		}
