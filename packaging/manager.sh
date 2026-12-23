@@ -26,9 +26,7 @@ if [[ $cmd == menu ]]; then
     actions=(exit status add edit delete sni rate logs restart start stop uninstall)
     while true; do
         update_width
-        if [[ -t 0 && -t 2 && ${TERM:-dumb} != dumb && ! -v NO_COLOR ]]; then
-            printf '\033[H\033[2J' >&2
-        fi
+        clear_page
         ZF_STATE=$(systemctl show "$unit" -p ActiveState --value)
         ZF_STATUS=$(systemctl show "$unit" -p StatusText --value)
         ZF_ENABLED=$(systemctl show "$unit" -p UnitFileState --value)
@@ -40,7 +38,7 @@ if [[ $cmd == menu ]]; then
             "") continue ;;
             [1-9]|10|11)
                 # A separate process owns each change's lock and rollback trap.
-                if "$manager" "${actions[choice]}"; then
+                if ZF_FROM_MENU=1 "$manager" "${actions[choice]}"; then
                     [[ $choice == 11 ]] && exit 0
                 elif [[ ! -t 0 ]]; then
                     exit 1
@@ -54,6 +52,9 @@ if [[ $cmd == menu ]]; then
     done
 fi
 update_width
+if [[ ${ZF_FROM_MENU:-} == 1 || $cmd =~ ^(add|edit|delete|sni|rate|uninstall)$ ]]; then
+    clear_page
+fi
 case "$cmd" in
     list) "$binary" -wizard list ;;
     check) "$binary" -check -config "${2:-$config}" ;;
@@ -75,9 +76,9 @@ case "$cmd" in
         pending=0
         "$binary" -wizard list
         ;;
-    start) begin; systemctl enable --now "$unit" ;;
-    stop) begin; systemctl disable --now "$unit" ;;
-    restart) begin; "$binary" -check; activate ;;
+    start) begin; systemctl enable --now "$unit"; echo "已启动服务并开启自启" ;;
+    stop) begin; systemctl disable --now "$unit"; echo "已停止服务并取消自启" ;;
+    restart) begin; "$binary" -check; activate; echo "服务已重启" ;;
     uninstall)
         begin
         read -rp "卸载程序并保留 $config，输入 yes 确认 > " answer

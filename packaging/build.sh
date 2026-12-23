@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=${1:-v1.2.0}
+version=${1:-v1.2.1}
 [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
 mkdir -p dist
 for arch in amd64 arm64; do

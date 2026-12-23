@@ -46,6 +46,7 @@ PY
 systemd-analyze verify tcpfwd.service
 systemctl is-enabled tcpfwd
 systemctl is-active tcpfwd
+python3 -B tests/menu.py
 printf '0\n' | zf
 zf check
 zf version
@@ -64,6 +65,11 @@ assert [r['target'] for r in rules] == [f'127.0.0.1:{39443+i}' for i in range(le
 PY
 }
 zf stop
+stopped_config=$(sha256sum /etc/tcpfwd/config.json)
+bash install.sh dist
+[[ $(systemctl is-enabled tcpfwd) == disabled ]]
+[[ $(sha256sum /etc/tcpfwd/config.json) == "$stopped_config" ]]
+[[ $(systemctl show -p ActiveState --value tcpfwd) == inactive ]]
 printf '160-190\n15\n' | zf rate
 python3 - <<'PY'
 import json
@@ -110,7 +116,11 @@ cmp /etc/tcpfwd/config.json "$tmp/prior"
 systemctl is-active tcpfwd
 zf stop
 zf start
+pid=$(systemctl show -p MainPID --value tcpfwd)
+[[ $pid -gt 0 ]]
 bash install.sh dist
+bash install.sh --menu-only
+[[ $(systemctl show -p MainPID --value tcpfwd) == "$pid" ]]
 cmp /etc/tcpfwd/config.json "$tmp/prior"
 printf 'yes\n' | zf uninstall
 cmp /etc/tcpfwd/config.json "$tmp/prior"

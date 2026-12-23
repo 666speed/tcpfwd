@@ -9,23 +9,59 @@ main() {
     # shellcheck source=/dev/null
     . /etc/os-release
     [[ ${ID:-} == ubuntu && ${VERSION_ID:-} == 24.04 ]] || die "此脚本适用于 Ubuntu 24.04"
-    local version=@VERSION@ arch checksum base file
+    local version=@VERSION@ arch checksum base file previous installed="" managed=0
     arch=$(dpkg --print-architecture)
+    # The v1.2.0 binaries run the same forwarding code as v1.2.1.
     case "$arch" in
-        amd64) checksum=@AMD64@ ;;
-        arm64) checksum=@ARM64@ ;;
+        amd64)
+            checksum=@AMD64@
+            previous=8d73959f1f20ffb5c053d6ea40de0a145b235c29fa6e0972daa0c3a98a33678c ;;
+        arm64)
+            checksum=@ARM64@
+            previous=e986e2171c6c11618afaa7ea43dc2030b6f1fddfd266921dba582832a8a5c723 ;;
         *) die "当前版本支持 amd64 / arm64" ;;
     esac
     begin
+    cat >"$tmp/manager" <<'TCPFWD_MANAGER'
+# @MANAGER@
+TCPFWD_MANAGER
+    cat >"$tmp/service" <<'TCPFWD_SERVICE'
+# @UNIT@
+TCPFWD_SERVICE
+    bash -n "$tmp/manager"
+    if [[ -f $binary && -x $binary ]]; then
+        installed=$(sha256sum "$binary")
+        installed=${installed%% *}
+    fi
     if [[ -e $manager || -L $manager ]]; then
         grep -Fqx '# github.com/666speed/tcpfwd manager' "$manager" || die "$manager 已被其他程序占用"
+        managed=1
+    elif [[ $installed == "$checksum" || $installed == "$previous" ]] && cmp -s "$tmp/service" "$service_file"; then
+        managed=1
     elif [[ -e $binary || -e $service_file ]] || systemctl cat "$unit" &>/dev/null; then
         die "检测到同名程序或服务，请先检查 $unit"
     fi
-    echo "安装 tcpfwd $version (Ubuntu 24.04 / $arch)"
+    if [[ ${1:-} == --menu-only ]]; then
+        [[ $managed == 1 && ( $installed == "$checksum" || $installed == "$previous" ) ]] ||
+            die "此选项需要已安装的兼容版本，请重新执行标准安装命令"
+        if [[ -x $manager ]] && cmp -s "$tmp/manager" "$manager"; then
+            echo "zf 菜单已是最新版。"
+        else
+            put "$tmp/manager" "$manager" 0755
+            echo "已更新 zf 菜单，转发程序版本和服务状态保持不变。"
+        fi
+        return
+    fi
+    if (( managed )); then
+        echo "检查 tcpfwd 更新，目标版本 $version ($arch)"
+    else
+        echo "安装 tcpfwd $version (Ubuntu 24.04 / $arch)"
+    fi
     base="https://github.com/666speed/tcpfwd/releases/download/$version"
     file="tcpfwd-linux-$arch"
-    if [[ -n ${1:-} ]]; then
+    if [[ $installed == "$checksum" ]]; then
+        cp -- "$binary" "$tmp/$file"
+    elif [[ -n ${1:-} ]]; then
         cp -- "$1/$file" "$tmp/$file"
     else
         curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 180 \
@@ -39,15 +75,25 @@ main() {
     elif [[ -n ${2:-} ]]; then
         "$tmp/$file" -config "$2" -wizard normalize >"$tmp/new.json"
     else
+        clear_page </dev/tty
         "$tmp/$file" -wizard init </dev/tty >"$tmp/new.json"
     fi
     "$tmp/$file" -config "$tmp/new.json" -check
-    cat >"$tmp/manager" <<'TCPFWD_MANAGER'
-# @MANAGER@
-TCPFWD_MANAGER
-    cat >"$tmp/service" <<'TCPFWD_SERVICE'
-# @UNIT@
-TCPFWD_SERVICE
+    # Identical installs and compatible UI upgrades must not drop live TCP sessions.
+    if (( managed )) && cmp -s "$tmp/service" "$service_file" && cmp -s "$tmp/new.json" "$config" &&
+        [[ $installed == "$checksum" || ( $version == v1.2.1 && $installed == "$previous" ) ]]; then
+        if [[ $installed == "$checksum" && -x $manager ]] && cmp -s "$tmp/manager" "$manager"; then
+            echo "tcpfwd $version 已是最新版，配置及服务状态保持不变。输入 zf 打开菜单。"
+            return
+        fi
+        touch_service=0
+        snapshot "$binary" "$manager"
+        if [[ $installed != "$checksum" ]]; then put "$tmp/$file" "$binary" 0755; fi
+        put "$tmp/manager" "$manager" 0755
+        pending=0
+        echo "已更新至 tcpfwd $version，配置保持不变，服务未重启。输入 zf 打开菜单。"
+        return
+    fi
     install -d -m 0755 /usr/local/lib/tcpfwd
     if [[ ! -d /usr/local/bin ]]; then install -d -m 0755 /usr/local/bin; fi
     install -d -m 0700 /etc/tcpfwd
@@ -57,11 +103,17 @@ TCPFWD_SERVICE
     put "$tmp/service" "$service_file" 0644
     put "$tmp/new.json" "$config" 0600
     systemctl daemon-reload
-    systemctl enable "$unit"
-    activate
+    if (( ! managed )); then systemctl enable "$unit"; fi
+    if (( ! managed || active )); then activate; fi
     pending=0
     "$binary" -wizard list
-    echo "安装成功，已启动并设置开机自启。输入 zf 打开管理菜单。"
+    if (( ! managed )); then
+        echo "安装成功，已启动并设置开机自启。输入 zf 打开管理菜单。"
+    elif (( active )); then
+        echo "已更新至 tcpfwd $version 并重启服务。输入 zf 打开菜单。"
+    else
+        echo "已更新至 tcpfwd $version，服务保持停止。输入 zf start 可启动。"
+    fi
     echo "请检查云安全组和防火墙的入站 TCP 端口。已保留原有 BBR 和防火墙设置。"
 }
 main "$@"

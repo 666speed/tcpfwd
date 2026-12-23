@@ -10,20 +10,32 @@ require_root() {
     [[ -d /run/systemd/system ]] || die "需要运行中的 systemd"
 }
 
+# Clear only the visible screen. Leave scrollback and shell history intact.
+clear_page() {
+    if [[ -t 0 && -t 2 && ${TERM:-dumb} != dumb ]]; then
+        printf '\033[H\033[2J' >&2
+    fi
+}
+
 # Use a private working directory. Roll back the files and service state if
 # any step between snapshot and commit fails, including a failed port bind.
 pending=0
 active=0
 enabled=0
+staged_file=
+touch_service=1
 files=()
 cleanup() {
     local rc=$? file
     trap - EXIT
     set +e
+    if [[ -n $staged_file ]]; then rm -f -- "$staged_file"; fi
     if (( pending )); then
         echo "应用失败，正在恢复原有文件与服务状态。" >&2
-        systemctl stop "$unit" 2>/dev/null
-        if (( ! enabled )); then systemctl disable "$unit" 2>/dev/null; fi
+        if (( touch_service )); then
+            systemctl stop "$unit" 2>/dev/null
+            if (( ! enabled )); then systemctl disable "$unit" 2>/dev/null; fi
+        fi
         for file in "${files[@]}"; do
             if [[ -e "$tmp/backup$file" ]]; then
                 cp -a --remove-destination "$tmp/backup$file" "$file" || echo "恢复 $file 失败" >&2
@@ -31,10 +43,12 @@ cleanup() {
                 rm -f -- "$file"
             fi
         done
-        systemctl daemon-reload
-        systemctl reset-failed "$unit" 2>/dev/null
-        if (( enabled )); then systemctl enable "$unit"; fi
-        if (( active )); then systemctl start "$unit" || echo "请检查 journalctl -u $unit" >&2; fi
+        if (( touch_service )); then
+            systemctl daemon-reload
+            systemctl reset-failed "$unit" 2>/dev/null
+            if (( enabled )); then systemctl enable "$unit"; fi
+            if (( active )); then systemctl start "$unit" || echo "请检查 journalctl -u $unit" >&2; fi
+        fi
     fi
     rm -rf -- "$tmp"
     exit "$rc"
@@ -59,10 +73,10 @@ snapshot() {
     pending=1
 }
 put() {
-    local new
-    new=$(mktemp "$2.XXXXXXXX")
-    install -m "$3" -- "$1" "$new"
-    mv -fT -- "$new" "$2"
+    staged_file=$(mktemp "$2.XXXXXXXX")
+    install -m "$3" -- "$1" "$staged_file"
+    mv -fT -- "$staged_file" "$2"
+    staged_file=
 }
 activate() {
     systemctl reset-failed "$unit" 2>/dev/null || true
