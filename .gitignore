@@ -1,0 +1,6 @@
+/dist/
+/tcpfwd
+/config.json
+*.tmp
+__pycache__/
+*.pyc
